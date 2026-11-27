@@ -59,7 +59,7 @@ ui-build: ui/node_modules/.modules.yaml
 release: ui-build
 	rm -rf ./$(RELEASE)
 	cp -R ui/dist ./$(RELEASE)
-	cp openapi.json LICENSE README.md ./$(RELEASE)/
+	cp LICENSE README.md ./$(RELEASE)/
 	@for platform in $(PLATFORMS); do \
 		goos=$${platform%%_*}; goarch=$${platform#*_}; \
 		echo "building $(NAME)_$$platform"; \
