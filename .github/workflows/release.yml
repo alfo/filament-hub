@@ -1,0 +1,22 @@
+name: Publish to Plugin Marketplace
+# Publishing a GitHub release tagged v<version> (the version in module.yaml)
+# hands the commit to the marketplace's builder, which builds every platform
+# and the browser bundle itself and sends them with the source for review.
+on:
+  release:
+    types: [published]
+jobs:
+  publish:
+    uses: prusa3d/prusa-connect-marketplace-publish/.github/workflows/publish.yml@v1
+    with:
+      path: .
+      bundle-command: make ui-build
+      core-ref: v0.1.0-beta.1 # Prusa Connect into .core/, until the SDK is published
+    # The environment `release` holds the signing key. Passed by name, because
+    # `secrets: inherit` does not reach a workflow in another organisation.
+    secrets:
+      PRUSA_CONNECT_EXTENSION_SIGNING_KEY: ${{ secrets.PRUSA_CONNECT_EXTENSION_SIGNING_KEY }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write

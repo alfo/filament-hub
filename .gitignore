@@ -1,0 +1,8 @@
+.env
+*.token
+secrets/
+bin/
+.core
+ui/node_modules/
+ui/dist/
+release/

@@ -1,0 +1,66 @@
+# The filament hub, a Prusa Connect Local service module.
+# `prusa-connect module add github.com/alfo/filament-hub@<version> -from <release>`
+# installs it; the namespace is derived from that module path:
+# com.github.aux.alfo.filament-hub.
+name: filament-hub
+title: Filament hub
+summary: Books the filament each print really used onto its spool in Spoolman, and lists your spools in Connect.
+codeowner: alfo
+issue_tracker: https://github.com/alfo/filament-hub/issues
+kind: sink
+version: 0.1.0
+license: MIT
+contract_major: 1
+openapi: openapi.json
+platforms:
+  - linux_amd64
+  - linux_arm64
+  - darwin_arm64
+
+options:
+  - key: spoolman_url
+    type: url
+    required: true
+    summary: Where Spoolman is, such as http://spoolman.local:7912. The hub reads spools and books usage there.
+  - key: prusa_mode
+    type: string
+    default: "book"
+    summary: book sends the Prusa printers' usage to Spoolman; shadow only counts it.
+  - key: bambu_mode
+    type: string
+    default: "shadow"
+    summary: book sends Bambu printers' usage to Spoolman; shadow only counts it, for while another tool books them.
+  - key: opentag_field
+    type: string
+    default: "opentag_instance_uuid"
+    summary: The Spoolman spool extra field that holds an OpenPrintTag's instance UUID.
+  - key: bambu_uuid_field
+    type: string
+    default: "tag"
+    summary: The Spoolman spool extra field that holds a Bambu tray UUID.
+
+# Reading the printers and following the event stream, as the module itself.
+permissions:
+  - observe
+
+egress:
+  - option: spoolman_url
+    ports: [7912, 80, 443]
+    from: process
+    why: Finds the spool a tag belongs to and books what each print used.
+    sends: The tag or spool id, and the length or weight of filament a print used.
+
+ui:
+  entry: ui/index.js
+  library: ">=0.0.1 <1.0.0"
+  contributes:
+    pages:
+      - path: filament
+        title: Filament
+        icon: layers
+      - path: spools
+        title: Spools
+        icon: spool
+    device_card:
+      - id: filament
+        title: Filament

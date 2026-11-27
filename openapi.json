@@ -1,0 +1,502 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "filament-hub",
+    "version": "0.1.0",
+    "description": "The routes the filament hub serves. Every path is relative to the mount Connect assigns."
+  },
+  "components": {
+    "schemas": {
+      "Booking": {
+        "type": "object",
+        "description": "What one print used from one spool, and whether it is booked in Spoolman.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The booking's id: the print's id and a number."
+          },
+          "job_id": {
+            "type": "string",
+            "description": "The print, as Connect names it."
+          },
+          "device": {
+            "type": "string",
+            "description": "The printer the print ran on."
+          },
+          "tool": {
+            "type": "string",
+            "description": "The AMS tray, for a Bambu printer."
+          },
+          "job_name": {
+            "type": "string",
+            "description": "The file the printer showed."
+          },
+          "started": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When Connect first saw the print."
+          },
+          "ended": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the print stopped."
+          },
+          "outcome": {
+            "type": "string",
+            "description": "finished, failed, cancelled or unknown."
+          },
+          "key": {
+            "type": "string",
+            "description": "The tag the spool was recognised by, as kind:value. Empty when no tagged spool was loaded."
+          },
+          "length_mm": {
+            "type": "number",
+            "description": "Millimetres extruded, for a printer with an odometer."
+          },
+          "weight_g": {
+            "type": "number",
+            "description": "Grams used, for a Bambu printer."
+          },
+          "percent": {
+            "type": "number",
+            "description": "AMS remain percent used, for a Bambu printer."
+          },
+          "state": {
+            "type": "string",
+            "description": "pending, sending, sent, unmatched or shadow."
+          },
+          "spool_id": {
+            "type": "integer",
+            "description": "The Spoolman spool, once known."
+          },
+          "note": {
+            "type": "string",
+            "description": "What happened, in words."
+          },
+          "created": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the print was counted."
+          }
+        },
+        "required": [
+          "id",
+          "job_id",
+          "device",
+          "state",
+          "created"
+        ]
+      },
+      "Spool": {
+        "type": "object",
+        "description": "A Spoolman spool as the page shows it.",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "The Spoolman id."
+          },
+          "label": {
+            "type": "string",
+            "description": "Maker and filament."
+          },
+          "material": {
+            "type": "string",
+            "description": "The filament's material."
+          },
+          "colour": {
+            "type": "string",
+            "description": "The filament's colour, as hex."
+          },
+          "remaining_g": {
+            "type": "number",
+            "description": "Grams left, as Spoolman has it."
+          },
+          "location": {
+            "type": "string",
+            "description": "Where the spool is kept."
+          },
+          "vendor": {
+            "type": "string",
+            "description": "Who makes the filament."
+          },
+          "filament": {
+            "type": "string",
+            "description": "The filament's name in Spoolman."
+          },
+          "full_g": {
+            "type": "number",
+            "description": "Grams of filament on the spool when full."
+          },
+          "last_used": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When Spoolman last booked use on the spool."
+          },
+          "tagged": {
+            "type": "boolean",
+            "description": "Whether an NFC/RFID tag is linked to the spool in Spoolman."
+          },
+          "loaded_on": {
+            "type": "string",
+            "description": "The printer, and AMS tray, the spool is loaded on now. Empty when it isn't loaded."
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ]
+      }
+    }
+  },
+  "paths": {
+    "/status": {
+      "get": {
+        "operationId": "read-status",
+        "summary": "What every printer has loaded",
+        "description": "Each printer the hub follows, its tools, the Spoolman spool on each, the prints not yet booked, and how many bookings wait for a spool. Connect takes view_resource on the module's instance first.",
+        "responses": {
+          "200": {
+            "description": "The status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The hub's view of the printers."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/devices/{id}/line": {
+      "get": {
+        "operationId": "read-device-line",
+        "summary": "The line on a printer's card",
+        "description": "One line naming the spool loaded on the printer and the grams left. Connect takes view_resource on the module's instance first.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The printer's id in Connect.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The line.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The card line.",
+                  "properties": {
+                    "line": {
+                      "type": "string",
+                      "description": "What the card shows."
+                    }
+                  },
+                  "required": [
+                    "line"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/bookings": {
+      "get": {
+        "operationId": "list-bookings",
+        "summary": "Recent bookings",
+        "description": "Bookings newest first, optionally only those in one state. Connect takes view_resource on the module's instance first.",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Keep only bookings in this state.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many, 1 to 500. 100 when absent.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The bookings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "A list of bookings.",
+                  "properties": {
+                    "bookings": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Booking"
+                      },
+                      "description": "Newest first."
+                    }
+                  },
+                  "required": [
+                    "bookings"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/bookings/{id}/assign": {
+      "post": {
+        "operationId": "assign-booking",
+        "summary": "Book an unmatched print on a spool",
+        "description": "Books a print that had no matched spool onto the Spoolman spool a person picked. Only an unmatched booking can be given a spool. Connect takes operate_resource on the module's instance first.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The booking's id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "The spool to book on.",
+                "properties": {
+                  "spool_id": {
+                    "type": "integer",
+                    "description": "The Spoolman spool id."
+                  }
+                },
+                "required": [
+                  "spool_id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The booking, as it now stands.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Booking"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "spool_id is missing.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "description": "A problem document with a code from this module."
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such booking.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "description": "A problem document with a code from this module."
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The booking already has a spool.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "description": "A problem document with a code from this module."
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Spoolman has no such spool.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "description": "A problem document with a code from this module."
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Spoolman did not answer.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "description": "A problem document with a code from this module."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/spools": {
+      "get": {
+        "operationId": "list-spools",
+        "summary": "The spools in Spoolman",
+        "description": "Every spool in Spoolman that is not archived, with the printer each is loaded on now. Connect takes view_resource on the module's instance first.",
+        "responses": {
+          "200": {
+            "description": "The spools.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "A list of spools.",
+                  "properties": {
+                    "spools": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Spool"
+                      },
+                      "description": "In Spoolman's order."
+                    }
+                  },
+                  "required": [
+                    "spools"
+                  ]
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Spoolman did not answer.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "description": "A problem document with a code from this module."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/spools/{id}": {
+      "patch": {
+        "operationId": "update-spool",
+        "summary": "Edit a spool in Spoolman",
+        "description": "Changes a spool's location, archives it, or sets the grams left after weighing it. Each field is optional; the ones left out stay as they are. Spoolman stays the spool database: the hub passes the change on. Connect takes operate_resource on the module's instance first.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The Spoolman spool id.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "What to change.",
+                "properties": {
+                  "location": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "Where the spool is. An empty string clears it."
+                  },
+                  "archived": {
+                    "type": "boolean",
+                    "description": "True archives the spool, which takes it off the list."
+                  },
+                  "remaining_g": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100000,
+                    "description": "Grams of filament left. Needs the spool's full weight in Spoolman."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The spool, as it now stands.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Spool"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nothing to change, or a value out of range.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "description": "A problem document with a code from this module."
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Spoolman has no such spool.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "description": "A problem document with a code from this module."
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Spoolman did not answer.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "description": "A problem document with a code from this module."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

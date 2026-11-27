@@ -1,0 +1,32 @@
+# Test rig: our own Connect Local v0.1.0-beta.1, on this machine only.
+# rig.sh fills in RIG_DIR. Never point this at a Connect or Spoolman in use.
+persistence:
+  type: sqlite
+core:
+  api:
+    addr: "127.0.0.1:18080"
+  log:
+    level: info
+    format: text
+  frontend:
+    enabled: true
+  discovery:
+    enabled: false
+  site: local
+  principal: operator
+  overlay: ${RIG_DIR}/config.d/resources.json
+  modules: ${RIG_DIR}/config.d/modules
+  authz:
+    database: ${RIG_DIR}/config.d/authz.db
+  connectors:
+    xbuddy:
+      type: xbuddy
+      config:
+        mode: none
+resources:
+  db:
+    records:
+      type: sqlite
+      enabled: true
+      config:
+        path: ${RIG_DIR}/records.db
