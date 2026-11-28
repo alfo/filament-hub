@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "filament-hub",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "description": "The routes the filament hub serves. Every path is relative to the mount Connect assigns."
   },
   "components": {
@@ -153,7 +153,7 @@
       "get": {
         "operationId": "read-status",
         "summary": "What every printer has loaded",
-        "description": "Each printer the hub follows, its tools, the Spoolman spool on each, the prints not yet booked, and how many bookings wait for a spool. Connect takes view_resource on the module's instance first.",
+        "description": "Each printer the hub follows that the caller may observe, its tools, the Spoolman spool on each, those printers' prints not yet booked, and how many of their bookings wait for a spool. Spoolman's address is not included. Connect takes view_resource on the module's instance first.",
         "responses": {
           "200": {
             "description": "The status.",
@@ -173,7 +173,7 @@
       "get": {
         "operationId": "read-device-line",
         "summary": "The line on a printer's card",
-        "description": "One line naming the spool loaded on the printer and the grams left. Connect takes view_resource on the module's instance first.",
+        "description": "One line naming the spool loaded on the printer and the grams left, or an empty line for a printer the caller may not observe. Connect takes view_resource on the module's instance first.",
         "parameters": [
           {
             "name": "id",
@@ -213,7 +213,7 @@
       "get": {
         "operationId": "list-bookings",
         "summary": "Recent bookings",
-        "description": "Bookings newest first, optionally only those in one state. Connect takes view_resource on the module's instance first.",
+        "description": "Bookings of the printers the caller may observe, newest first, optionally only those in one state. Connect takes view_resource on the module's instance first.",
         "parameters": [
           {
             "name": "state",
@@ -263,7 +263,7 @@
       "post": {
         "operationId": "assign-booking",
         "summary": "Book an unmatched print on a spool",
-        "description": "Books a print that had no matched spool onto the Spoolman spool a person picked. Only an unmatched booking can be given a spool. Connect takes operate_resource on the module's instance first.",
+        "description": "Books a print that had no matched spool onto the Spoolman spool a person picked. Only an unmatched booking can be given a spool, and only by a person who may operate its printer. Connect takes operate_resource on the module's instance first.",
         "parameters": [
           {
             "name": "id",
@@ -317,8 +317,19 @@
               }
             }
           },
+          "403": {
+            "description": "The caller may observe the booking's printer but not operate it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "description": "A problem document with a code from this module."
+                }
+              }
+            }
+          },
           "404": {
-            "description": "No such booking.",
+            "description": "No such booking, or one on a printer the caller may not observe.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -360,6 +371,17 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Connect could not say whether the caller may operate the printer. Try again in a moment.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "description": "A problem document with a code from this module."
+                }
+              }
+            }
           }
         }
       }
@@ -368,7 +390,7 @@
       "get": {
         "operationId": "list-spools",
         "summary": "The spools in Spoolman",
-        "description": "Every spool in Spoolman that is not archived, with the printer each is loaded on now. Connect takes view_resource on the module's instance first.",
+        "description": "Every spool in Spoolman that is not archived, with the printer each is loaded on now, among the printers the caller may observe. Connect takes view_resource on the module's instance first.",
         "responses": {
           "200": {
             "description": "The spools.",

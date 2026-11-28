@@ -13,7 +13,6 @@ export interface SpoolChange {
 }
 
 export interface Status {
-  spoolman: string;
   spoolman_error?: string;
   devices:
     | {

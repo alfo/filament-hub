@@ -8,7 +8,7 @@ summary: Books the filament each print really used onto its spool in Spoolman, a
 codeowner: alfo
 issue_tracker: https://github.com/alfo/filament-hub/issues
 kind: sink
-version: 0.1.0
+version: 0.1.1
 license: MIT
 contract_major: 1
 openapi: openapi.json
@@ -21,7 +21,7 @@ options:
   - key: spoolman_url
     type: url
     required: true
-    summary: Where Spoolman is, such as http://spoolman.local:7912. The hub reads spools and books usage there.
+    summary: Where Spoolman is, an http or https address such as http://spoolman.local:7912. The hub reads spools and books usage there.
   - key: prusa_mode
     type: string
     default: "book"
@@ -40,15 +40,22 @@ options:
     summary: The Spoolman spool extra field that holds a Bambu tray UUID.
 
 # Reading the printers and following the event stream, as the module itself.
+# Each route also asks access.check whether the person may observe a printer
+# before naming it, its prints or the spools on it.
 permissions:
   - observe
+
+# Asked before a person picks a spool for a print: they must be able to
+# operate that print's printer. The module never operates a printer itself.
+checks:
+  - operate
 
 egress:
   - option: spoolman_url
     ports: [7912, 80, 443]
     from: process
-    why: Finds the spool a tag belongs to and books what each print used.
-    sends: The tag or spool id, and the length or weight of filament a print used.
+    why: Finds the spool a tag belongs to, books what each print used, and passes on the edits a person makes on the Spools page.
+    sends: The tag or spool id, the length or weight of filament a print used, and a spool's location, archived flag or grams left when a person edits them on the Spools page.
 
 ui:
   entry: ui/index.js

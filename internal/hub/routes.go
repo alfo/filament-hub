@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/alfo/filament-hub/internal/ledger"
 	"github.com/alfo/filament-hub/internal/spoolman"
+	"github.com/prusa3d/prusa-connect/sdk/routesapi"
 )
 
 // ToolView is one tool as the page shows it.
@@ -61,9 +61,9 @@ type JobView struct {
 	MM      float64    `json:"mm_so_far"`
 }
 
-// Status is what GET /status answers.
+// Status is what GET /status answers. It names only the printers the
+// caller may observe, and never Spoolman's address, which can hold a password.
 type Status struct {
-	Spoolman      string       `json:"spoolman"`
 	SpoolmanError string       `json:"spoolman_error,omitempty"`
 	Devices       []DeviceView `json:"devices"`
 	Open          []JobView    `json:"open"`
@@ -83,8 +83,6 @@ func spoolView(s spoolman.Spool) *SpoolView {
 	return v
 }
 
-// loadedOn names, per Spoolman spool id, the printer (and AMS tray) it is
-// loaded on now.
 // listed is a spool as the Spools page shows it.
 func (h *Hub) listed(s spoolman.Spool, loaded map[int]string) *SpoolView {
 	v := spoolView(s)
@@ -101,7 +99,8 @@ var ErrInvalidChange = errors.New("invalid change")
 
 // ChangeSpool edits a spool's location, archived flag or grams left in
 // Spoolman, and returns it as the Spools page shows it.
-func (h *Hub) ChangeSpool(ctx context.Context, id int, ch spoolman.Change) (*SpoolView, error) {
+func (h *Hub) ChangeSpool(r *http.Request, id int, ch spoolman.Change) (*SpoolView, error) {
+	ctx := r.Context()
 	switch {
 	case ch.Location == nil && ch.Archived == nil && ch.RemainingWeight == nil:
 		return nil, fmt.Errorf("%w: nothing to change", ErrInvalidChange)
@@ -130,14 +129,32 @@ func (h *Hub) ChangeSpool(ctx context.Context, id int, ch spoolman.Change) (*Spo
 	}
 	spools, _ := h.spools(ctx, false)
 
-	return h.listed(s, h.loadedOn(spools)), nil
+	return h.listed(s, h.loadedOn(spools, h.observable(r, h.deviceIDs()))), nil
 }
 
-func (h *Hub) loadedOn(spools []spoolman.Spool) map[int]string {
+// deviceIDs is every printer the hub follows.
+func (h *Hub) deviceIDs() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	ids := make([]string, 0, len(h.led.Devices))
+	for id := range h.led.Devices {
+		ids = append(ids, id)
+	}
+
+	return ids
+}
+
+// loadedOn names, per Spoolman spool id, the printer (and AMS tray) it is
+// loaded on now, among the printers in seen.
+func (h *Hub) loadedOn(spools []spoolman.Spool, seen map[string]bool) map[int]string {
 	h.mu.Lock()
 	type tool struct{ key, where string }
 	var tools []tool
 	for id, d := range h.led.Devices {
+		if !seen[id] {
+			continue
+		}
 		name := d.Name
 		if name == "" {
 			name = id
@@ -167,19 +184,23 @@ func (h *Hub) loadedOn(spools []spoolman.Spool) map[int]string {
 	return out
 }
 
-// Status gathers the page's view of every printer.
+// Status gathers the page's view of every printer the caller may observe.
 func (h *Hub) Status(r *http.Request) Status {
 	ctx := r.Context()
 	spools, err := h.spools(ctx, false)
-	st := Status{Spoolman: h.set.SpoolmanURL}
+	st := Status{}
 	if err != nil {
 		st.SpoolmanError = err.Error()
 	}
 
+	seen := h.observable(r, h.deviceIDs())
+
 	h.mu.Lock()
-	ids := make([]string, 0, len(h.led.Devices))
+	ids := make([]string, 0, len(seen))
 	for id := range h.led.Devices {
-		ids = append(ids, id)
+		if seen[id] {
+			ids = append(ids, id)
+		}
 	}
 	sort.Strings(ids)
 	type pending struct {
@@ -202,6 +223,9 @@ func (h *Hub) Status(r *http.Request) Status {
 		st.Devices = append(st.Devices, dv)
 	}
 	for _, j := range h.led.Open() {
+		if !seen[j.Device] {
+			continue
+		}
 		var mm float64
 		for _, v := range j.MM {
 			mm += v
@@ -209,7 +233,7 @@ func (h *Hub) Status(r *http.Request) Status {
 		st.Open = append(st.Open, JobView{ID: j.ID, Device: j.Device, Name: j.Name, Started: j.Started, Ended: j.Ended, MM: mm + j.Unmatched})
 	}
 	for _, b := range h.bookings {
-		if b.State == ledger.StateUnmatched {
+		if b.State == ledger.StateUnmatched && seen[b.Device] {
 			st.Waiting++
 		}
 	}
@@ -312,7 +336,18 @@ func (h *Hub) Routes() http.Handler {
 		if v, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && v > 0 && v <= 500 {
 			limit = v
 		}
-		list := h.Bookings(0)
+		all := h.Bookings(0)
+		ids := make([]string, 0, len(all))
+		for _, b := range all {
+			ids = append(ids, b.Device)
+		}
+		seen := h.observable(r, unique(ids))
+		list := all[:0]
+		for _, b := range all {
+			if seen[b.Device] {
+				list = append(list, b)
+			}
+		}
 		if state := r.URL.Query().Get("state"); state != "" {
 			kept := list[:0]
 			for _, b := range list {
@@ -337,6 +372,9 @@ func (h *Hub) Routes() http.Handler {
 
 			return
 		}
+		if !h.mayOperateBooking(w, r) {
+			return
+		}
 		b, err := h.Assign(r.Context(), r.PathValue("id"), body.SpoolID)
 		switch {
 		case errors.Is(err, ErrNoBooking):
@@ -359,7 +397,7 @@ func (h *Hub) Routes() http.Handler {
 
 			return
 		}
-		loaded := h.loadedOn(spools)
+		loaded := h.loadedOn(spools, h.observable(r, h.deviceIDs()))
 		out := make([]*SpoolView, 0, len(spools))
 		for _, s := range spools {
 			if !s.Archived {
@@ -387,7 +425,7 @@ func (h *Hub) Routes() http.Handler {
 			return
 		}
 		ch := spoolman.Change{Location: body.Location, Archived: body.Archived, RemainingWeight: body.RemainingG}
-		s, err := h.ChangeSpool(r.Context(), id, ch)
+		s, err := h.ChangeSpool(r, id, ch)
 		switch {
 		case errors.Is(err, ErrInvalidChange):
 			problem(w, http.StatusBadRequest, "filament-hub/INVALID_CHANGE", err.Error())
@@ -401,6 +439,48 @@ func (h *Hub) Routes() http.Handler {
 	})
 
 	return mux
+}
+
+// mayOperateBooking refuses, and answers false, unless the caller may operate
+// the printer the booking belongs to. A caller who may not even observe that
+// printer is told there is no such booking.
+func (h *Hub) mayOperateBooking(w http.ResponseWriter, r *http.Request) bool {
+	device, ok := h.BookingDevice(r.PathValue("id"))
+	person := routesapi.PrincipalOf(r)
+	if ok {
+		operate, err := h.rights.may(r.Context(), person, actionOperate, device)
+		if err != nil {
+			h.logf("%v", err)
+			problem(w, http.StatusServiceUnavailable, "filament-hub/ACCESS_UNKNOWN", ErrUndecided.Error()+". Try again in a moment.")
+
+			return false
+		}
+		if operate {
+			return true
+		}
+		observe, err := h.rights.may(r.Context(), person, actionObserve, device)
+		if err == nil && observe {
+			problem(w, http.StatusForbidden, "filament-hub/NOT_ALLOWED", "you may see this printer but not operate it, so you can't pick a spool for its prints")
+
+			return false
+		}
+	}
+	problem(w, http.StatusNotFound, "filament-hub/NO_BOOKING", ErrNoBooking.Error())
+
+	return false
+}
+
+func unique(ids []string) []string {
+	seen := map[string]bool{}
+	out := ids[:0]
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+
+	return out
 }
 
 func answer(w http.ResponseWriter, status int, body any) {

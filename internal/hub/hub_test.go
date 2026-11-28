@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -15,8 +16,10 @@ import (
 
 	"github.com/alfo/filament-hub/internal/ledger"
 	"github.com/alfo/filament-hub/internal/spoolman"
+	"github.com/prusa3d/prusa-connect/sdk/accessapi"
 	"github.com/prusa3d/prusa-connect/sdk/busapi"
 	"github.com/prusa3d/prusa-connect/sdk/deviceapi"
+	"github.com/prusa3d/prusa-connect/sdk/routesapi"
 	"github.com/prusa3d/prusa-connect/sdk/stateapi"
 )
 
@@ -252,8 +255,11 @@ type rig struct {
 	rec   *memRecords
 	fleet *fakeFleet
 	sm    *fakeSpools
+	acc   *fakeAccess
 	hub   *Hub
 	seq   int
+	// who is the person the test's requests come from.
+	who string
 }
 
 func settings() Settings {
@@ -279,13 +285,15 @@ func newRig(t *testing.T, set Settings) *rig {
 	}}
 	r.fleet.devices[coreOne] = deviceapi.Device{ID: coreOne, Name: "Core One", Driver: "xbuddy", Connected: true}
 	r.fleet.devices[h2d] = deviceapi.Device{ID: h2d, Name: "H2D", Driver: "bambu", Connected: true}
+	r.acc = &fakeAccess{allowAll: true}
+	r.who = "user:tester"
 	r.hub = r.start(set)
 
 	return r
 }
 
 func (r *rig) start(set Settings) *Hub {
-	h := New(r.rec, r.fleet, r.sm, set, nil)
+	h := New(r.rec, r.fleet, r.sm, r.acc, set, nil)
 	h.SetClock(func() time.Time { return r.now })
 	if err := h.Load(context.Background()); err != nil {
 		r.t.Fatal(err)
@@ -472,7 +480,7 @@ func TestUnmatchedIsBookedOnceAPersonPicksASpool(t *testing.T) {
 		t.Fatalf("an unmatched print was booked: %v", r.sm.uses)
 	}
 
-	srv := httptest.NewServer(r.hub.Routes())
+	srv := httptest.NewServer(r.routes())
 	defer srv.Close()
 	res, err := http.Post(srv.URL+"/bookings/"+b.ID+"/assign", "application/json", strings.NewReader(`{"spool_id":7}`))
 	if err != nil {
@@ -642,7 +650,7 @@ func TestStatusShowsTheLoadedSpool(t *testing.T) {
 	rem := 742.0
 	r.sm.spools[7].RemainingWeight = &rem
 
-	srv := httptest.NewServer(r.hub.Routes())
+	srv := httptest.NewServer(r.routes())
 	defer srv.Close()
 	res, err := http.Get(srv.URL + "/devices/" + coreOne + "/line")
 	if err != nil {
@@ -670,7 +678,7 @@ func TestSpoolsListSaysWhereEachIsLoaded(t *testing.T) {
 	r.sample(coreOne, "/tools/0/material_package_instance/uuid", petg)
 	r.sample(h2d, "/bambu/trays/0.0.1/tag_uid", "A1B2C3D4E5F60708")
 
-	srv := httptest.NewServer(r.hub.Routes())
+	srv := httptest.NewServer(r.routes())
 	defer srv.Close()
 	res, err := http.Get(srv.URL + "/spools")
 	if err != nil {
@@ -696,7 +704,7 @@ func TestSpoolsListSaysWhereEachIsLoaded(t *testing.T) {
 func TestSpoolEditsGoToSpoolman(t *testing.T) {
 	r := newRig(t, settings())
 	r.hub.Reconcile(context.Background())
-	srv := httptest.NewServer(r.hub.Routes())
+	srv := httptest.NewServer(r.routes())
 	defer srv.Close()
 
 	patch := func(id, body string) (int, SpoolView) {
@@ -736,5 +744,258 @@ func TestSpoolEditsGoToSpoolman(t *testing.T) {
 		if code, _ := patch(c.id, c.body); code != c.want {
 			t.Errorf("PATCH /spools/%s %s = %d, want %d", c.id, c.body, code, c.want)
 		}
+	}
+}
+
+// fakeAccess answers access.check from a table of person, action and device.
+type fakeAccess struct {
+	mu       sync.Mutex
+	allowAll bool
+	grants   map[string]bool // "person action device"
+	err      error
+	asked    int
+}
+
+func (f *fakeAccess) Check(_ context.Context, p accessapi.CheckParams) (accessapi.Decision, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked++
+	if f.err != nil {
+		return accessapi.Decision{}, f.err
+	}
+	if p.ObjectType != "device" {
+		return accessapi.Decision{}, nil
+	}
+
+	return accessapi.Decision{Allowed: f.allowAll || f.grants[p.Subject+" "+p.Action+" "+p.ObjectID]}, nil
+}
+
+// grant lets person take each action on device, and nothing else.
+func (f *fakeAccess) grant(person, device string, actions ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.allowAll = false
+	if f.grants == nil {
+		f.grants = map[string]bool{}
+	}
+	for _, a := range actions {
+		f.grants[person+" "+a+" "+device] = true
+	}
+}
+
+// routes serves the hub's routes as the host does: each request carries the
+// principal it authorized, on the context routesapi.PrincipalOf reads.
+func (r *rig) routes() http.Handler {
+	inner := r.hub.Routes()
+
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		body := []byte{}
+		if req.Body != nil {
+			var buf strings.Builder
+			_, _ = io.Copy(&buf, req.Body)
+			body = []byte(buf.String())
+		}
+		hosted, err := routesapi.Request{
+			Method: req.Method, Path: req.URL.Path, Query: req.URL.RawQuery,
+			Headers: req.Header, Body: body, Principal: r.who,
+		}.HTTP(req.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+
+			return
+		}
+		inner.ServeHTTP(w, hosted)
+	})
+}
+
+func (r *rig) get(srv *httptest.Server, path string, into any) int {
+	r.t.Helper()
+	res, err := http.Get(srv.URL + path)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if into != nil {
+		if err := json.NewDecoder(res.Body).Decode(into); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+
+	return res.StatusCode
+}
+
+// unmatchedPrint leaves one booking on the Core One that waits for a spool.
+func (r *rig) unmatchedPrint() ledger.Booking {
+	r.t.Helper()
+	r.sample(coreOne, "/tools/0/material_package_instance/uuid", "not-in-spoolman")
+	r.sample(coreOne, "/tools/0/odometer_e", 0)
+	r.started(coreOne, "job-1")
+	r.sample(coreOne, "/tools/0/odometer_e", 400)
+	r.settled(coreOne, "job-1", "finished")
+	r.settle()
+
+	return r.only(ledger.StateUnmatched)
+}
+
+func TestRoutesNameOnlyPrintersTheCallerMayObserve(t *testing.T) {
+	r := newRig(t, settings())
+	r.hub.Reconcile(context.Background())
+	r.unmatchedPrint()
+	srv := httptest.NewServer(r.routes())
+	defer srv.Close()
+
+	// The tester may observe nothing.
+	r.acc.grant("user:other", coreOne, actionObserve)
+	var st map[string]any
+	if r.get(srv, "/status", &st) != http.StatusOK {
+		t.Fatal("status refused")
+	}
+	if st["devices"] != nil || st["open"] != nil || st["waiting"] != float64(0) {
+		t.Fatalf("status shows printers the caller may not see: %v", st)
+	}
+	var bookings struct{ Bookings []ledger.Booking }
+	r.get(srv, "/bookings", &bookings)
+	if len(bookings.Bookings) != 0 {
+		t.Fatalf("bookings of hidden printers: %+v", bookings.Bookings)
+	}
+	var line map[string]string
+	r.get(srv, "/devices/"+coreOne+"/line", &line)
+	if line["line"] != "" {
+		t.Fatalf("line of a hidden printer: %q", line["line"])
+	}
+	var spools struct {
+		Spools []map[string]any
+	}
+	r.get(srv, "/spools", &spools)
+	for _, s := range spools.Spools {
+		if s["loaded_on"] != nil {
+			t.Fatalf("a spool names a hidden printer: %v", s)
+		}
+	}
+
+	// Now the Core One only.
+	r.acc.grant(r.who, coreOne, actionObserve)
+	r.advance(keepFor)
+	var seen Status
+	r.get(srv, "/status", &seen)
+	if len(seen.Devices) != 1 || seen.Devices[0].ID != coreOne || seen.Waiting != 1 {
+		t.Fatalf("status = %+v", seen)
+	}
+	r.get(srv, "/bookings", &bookings)
+	if len(bookings.Bookings) != 1 || bookings.Bookings[0].Device != coreOne {
+		t.Fatalf("bookings = %+v", bookings.Bookings)
+	}
+}
+
+func TestARequestWithNoPrincipalSeesNothing(t *testing.T) {
+	r := newRig(t, settings())
+	r.hub.Reconcile(context.Background())
+	r.who = ""
+	srv := httptest.NewServer(r.routes())
+	defer srv.Close()
+	var st Status
+	r.get(srv, "/status", &st)
+	if len(st.Devices) != 0 {
+		t.Fatalf("status without a principal = %+v", st)
+	}
+}
+
+func TestAssignNeedsOperateOnThePrinter(t *testing.T) {
+	r := newRig(t, settings())
+	b := r.unmatchedPrint()
+	srv := httptest.NewServer(r.routes())
+	defer srv.Close()
+	post := func() int {
+		res, err := http.Post(srv.URL+"/bookings/"+b.ID+"/assign", "application/json", strings.NewReader(`{"spool_id":7}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+
+		return res.StatusCode
+	}
+
+	r.acc.grant("user:other", b.Device, actionOperate)
+	if got := post(); got != http.StatusNotFound {
+		t.Fatalf("a caller who can't see the printer got %d", got)
+	}
+	r.acc.grant(r.who, b.Device, actionObserve)
+	r.advance(keepFor)
+	if got := post(); got != http.StatusForbidden {
+		t.Fatalf("an observer got %d", got)
+	}
+	if len(r.sm.uses) != 0 {
+		t.Fatal("a refused assign still booked")
+	}
+	r.acc.grant(r.who, b.Device, actionOperate)
+	r.advance(keepFor)
+	if got := post(); got != http.StatusOK {
+		t.Fatalf("an operator got %d", got)
+	}
+}
+
+func TestAssignRefusesWhenConnectCannotAnswer(t *testing.T) {
+	r := newRig(t, settings())
+	b := r.unmatchedPrint()
+	r.acc.err = errors.New("host down")
+	srv := httptest.NewServer(r.routes())
+	defer srv.Close()
+	res, err := http.Post(srv.URL+"/bookings/"+b.ID+"/assign", "application/json", strings.NewReader(`{"spool_id":7}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusServiceUnavailable || len(r.sm.uses) != 0 {
+		t.Fatalf("assign answered %s with uses %v", res.Status, r.sm.uses)
+	}
+}
+
+func TestStatusLeavesSpoolmansAddressOut(t *testing.T) {
+	set := settings()
+	set.SpoolmanURL = "http://admin:s3cret@spoolman.test"
+	r := newRig(t, set)
+	srv := httptest.NewServer(r.routes())
+	defer srv.Close()
+	res, err := http.Get(srv.URL + "/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var buf strings.Builder
+	_, _ = io.Copy(&buf, res.Body)
+	if strings.Contains(buf.String(), "s3cret") || strings.Contains(buf.String(), "spoolman.test") {
+		t.Fatalf("status carries the address: %s", buf.String())
+	}
+}
+
+func TestOnlyAnHTTPSpoolmanAddressIsAccepted(t *testing.T) {
+	for addr, ok := range map[string]bool{
+		"http://spoolman.local:7912": true, "https://spoolman.example": true,
+		"file:///etc/passwd": false, "ftp://spoolman.local": false, "spoolman.local:7912": false,
+		"http://": false, "unix:///run/spoolman.sock": false,
+	} {
+		set := settings()
+		set.SpoolmanURL = addr
+		if err := set.Validate(); (err == nil) != ok {
+			t.Errorf("%s: %v", addr, err)
+		}
+	}
+}
+
+func TestAnswersAreKeptForAWhile(t *testing.T) {
+	r := newRig(t, settings())
+	r.hub.Reconcile(context.Background())
+	srv := httptest.NewServer(r.routes())
+	defer srv.Close()
+	r.get(srv, "/status", nil)
+	asked := r.acc.asked
+	r.get(srv, "/status", nil)
+	if r.acc.asked != asked {
+		t.Fatalf("asked again within keepFor: %d then %d", asked, r.acc.asked)
+	}
+	r.advance(keepFor)
+	r.get(srv, "/status", nil)
+	if r.acc.asked == asked {
+		t.Fatal("never asked again after keepFor")
 	}
 }

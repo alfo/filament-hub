@@ -13,7 +13,7 @@ export interface paths {
         };
         /**
          * Recent bookings
-         * @description Bookings newest first, optionally only those in one state. Connect takes view_resource on the module's instance first.
+         * @description Bookings of the printers the caller may observe, newest first, optionally only those in one state. Connect takes view_resource on the module's instance first.
          */
         get: operations["list-bookings"];
         put?: never;
@@ -35,7 +35,7 @@ export interface paths {
         put?: never;
         /**
          * Book an unmatched print on a spool
-         * @description Books a print that had no matched spool onto the Spoolman spool a person picked. Only an unmatched booking can be given a spool. Connect takes operate_resource on the module's instance first.
+         * @description Books a print that had no matched spool onto the Spoolman spool a person picked. Only an unmatched booking can be given a spool, and only by a person who may operate its printer. Connect takes operate_resource on the module's instance first.
          */
         post: operations["assign-booking"];
         delete?: never;
@@ -53,7 +53,7 @@ export interface paths {
         };
         /**
          * The line on a printer's card
-         * @description One line naming the spool loaded on the printer and the grams left. Connect takes view_resource on the module's instance first.
+         * @description One line naming the spool loaded on the printer and the grams left, or an empty line for a printer the caller may not observe. Connect takes view_resource on the module's instance first.
          */
         get: operations["read-device-line"];
         put?: never;
@@ -73,7 +73,7 @@ export interface paths {
         };
         /**
          * The spools in Spoolman
-         * @description Every spool in Spoolman that is not archived, with the printer each is loaded on now. Connect takes view_resource on the module's instance first.
+         * @description Every spool in Spoolman that is not archived, with the printer each is loaded on now, among the printers the caller may observe. Connect takes view_resource on the module's instance first.
          */
         get: operations["list-spools"];
         put?: never;
@@ -113,7 +113,7 @@ export interface paths {
         };
         /**
          * What every printer has loaded
-         * @description Each printer the hub follows, its tools, the Spoolman spool on each, the prints not yet booked, and how many bookings wait for a spool. Connect takes view_resource on the module's instance first.
+         * @description Each printer the hub follows that the caller may observe, its tools, the Spoolman spool on each, those printers' prints not yet booked, and how many of their bookings wait for a spool. Spoolman's address is not included. Connect takes view_resource on the module's instance first.
          */
         get: operations["read-status"];
         put?: never;
@@ -276,7 +276,16 @@ export interface operations {
                     "application/problem+json": Record<string, never>;
                 };
             };
-            /** @description No such booking. */
+            /** @description The caller may observe the booking's printer but not operate it. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": Record<string, never>;
+                };
+            };
+            /** @description No such booking, or one on a printer the caller may not observe. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -305,6 +314,15 @@ export interface operations {
             };
             /** @description Spoolman did not answer. */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": Record<string, never>;
+                };
+            };
+            /** @description Connect could not say whether the caller may operate the printer. Try again in a moment. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -42,7 +43,8 @@ type Settings struct {
 	BambuUUIDField string `json:"bambu_uuid_field"`
 }
 
-// Validate refuses a mode that is neither book nor shadow.
+// Validate refuses a mode that is neither book nor shadow, and a Spoolman
+// address that is not http or https.
 func (s Settings) Validate() error {
 	for name, mode := range map[string]string{"bambu_mode": s.BambuMode, "prusa_mode": s.PrusaMode} {
 		if mode != ModeBook && mode != ModeShadow {
@@ -51,6 +53,10 @@ func (s Settings) Validate() error {
 	}
 	if s.SpoolmanURL == "" {
 		return errors.New("spoolman_url is empty")
+	}
+	u, err := url.Parse(s.SpoolmanURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("spoolman_url is an http or https address, such as http://spoolman.local:7912")
 	}
 
 	return nil
@@ -98,12 +104,13 @@ type stored struct {
 
 // Hub is one running filament hub.
 type Hub struct {
-	rec   Records
-	fleet Fleet
-	sm    Spools
-	set   Settings
-	log   io.Writer
-	now   func() time.Time
+	rec    Records
+	fleet  Fleet
+	sm     Spools
+	rights *rights
+	set    Settings
+	log    io.Writer
+	now    func() time.Time
 
 	mu       sync.Mutex
 	led      *ledger.Ledger
@@ -124,12 +131,16 @@ type Hub struct {
 	spoolErr   error
 }
 
-// New builds a hub. Call Load before anything else.
-func New(rec Records, fleet Fleet, sm Spools, set Settings, log io.Writer) *Hub {
-	return &Hub{
+// New builds a hub. access answers what the person behind a request may do
+// with each printer. Call Load before anything else.
+func New(rec Records, fleet Fleet, sm Spools, access Access, set Settings, log io.Writer) *Hub {
+	h := &Hub{
 		rec: rec, fleet: fleet, sm: sm, set: set, log: log, now: time.Now,
 		led: ledger.New(), bookings: map[string]*ledger.Booking{}, inflight: map[string]bool{},
 	}
+	h.rights = newRights(access, func() time.Time { return h.now() })
+
+	return h
 }
 
 // SetClock replaces the clock, for tests.
@@ -773,6 +784,19 @@ func (h *Hub) Assign(ctx context.Context, id string, spoolID int) (ledger.Bookin
 	defer h.mu.Unlock()
 
 	return *h.bookings[id], nil
+}
+
+// BookingDevice names the printer a booking belongs to.
+func (h *Hub) BookingDevice(id string) (string, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	b, ok := h.bookings[id]
+	if !ok {
+		return "", false
+	}
+
+	return b.Device, true
 }
 
 // Errors the routes map onto statuses.

@@ -26,7 +26,7 @@ A print whose spool doesn't match is kept, and shows under **Prints with no spoo
 
 ## Install
 
-From **Extensions** in Connect: switch on *Show community extensions*, find Filament Hub and install it. Connect shows what it asks for first: `observe` (read the printers and follow their events) and a connection to the Spoolman address you set.
+From **Extensions** in Connect: switch on *Show community extensions*, find Filament Hub and install it. Connect shows what it asks for first: `observe` (read the printers and follow their events), `check operate` (ask whether a person may operate a printer before they pick a spool for its print) and a connection to the Spoolman address you set.
 
 Or from a release, with the CLI:
 

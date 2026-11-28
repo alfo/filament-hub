@@ -28,7 +28,7 @@ What Connect gives the hub:
 - **A route mount** at `/api/v1/modules/com.github.aux.alfo.filament-hub/`. Connect checks who is calling before the hub sees the request.
 - **UI slots**: a sidebar page and a line on each printer card.
 
-The hub needs the `observe` permission (to read printers and subscribe as itself) and one egress entry, to the Spoolman URL in its settings.
+The hub needs the `observe` permission (to read printers and subscribe as itself), `check operate` (to ask whether a person may operate a printer before they pick a spool for its print) and one egress entry, to the Spoolman URL in its settings. Every route answers only for the printers the person may observe, asked of Connect with `access.check` and kept for 30 seconds.
 
 ## 2. Where state lives
 
@@ -130,7 +130,7 @@ There are no secrets: Spoolman has no login of its own.
 
 ## 8. Later
 
-- Other spool back ends beside Spoolman.
+- Other spool back ends beside Spoolman. First candidate: Prusa's Materials extension (`com.github.aux.prusa3d.materials`), which keeps its own spools and counts Prusa printers' odometers itself, but not Bambu printers. A Materials back end would book only what Materials doesn't count. Decided 2026-11-27: the hub stays on Spoolman, and Materials is a later back end, not a dependency.
 - Weights from a scale, and tags across both brands.
 
 ## 9. Installing

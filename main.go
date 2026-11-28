@@ -21,6 +21,7 @@ import (
 
 	"github.com/alfo/filament-hub/internal/hub"
 	"github.com/alfo/filament-hub/internal/spoolman"
+	"github.com/prusa3d/prusa-connect/sdk/accessapi"
 	"github.com/prusa3d/prusa-connect/sdk/busapi"
 	"github.com/prusa3d/prusa-connect/sdk/deviceapi"
 	"github.com/prusa3d/prusa-connect/sdk/extension"
@@ -106,7 +107,7 @@ func run() error {
 			return err
 		}
 		once.Do(func() {
-			h := hub.New(stateapi.NewClient(conn), deviceapi.NewClient(conn), spoolman.New(set.SpoolmanURL), set, os.Stderr)
+			h := hub.New(stateapi.NewClient(conn), deviceapi.NewClient(conn), spoolman.New(set.SpoolmanURL), accessapi.NewClient(conn), set, os.Stderr)
 			routes.set(h)
 			started <- h
 		})
